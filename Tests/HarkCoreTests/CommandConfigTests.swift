@@ -66,7 +66,12 @@ enum ConfigFixtures {
                 id: "say \"hi\"", app: "/Applications/Some App.app",
                 aliases: ["back\\slash", "# not a comment", "key: value", "- [x] {y}"]),
             CommandEntry(id: "  leading spaces", app: "  Москва", aliases: ["🎉 party", "ouvre l’app"]),
-            CommandEntry(id: "true", app: "null", aliases: ["42", "yes", "0x1F", "&anchor", "*alias", "!tag"]),
+            CommandEntry(
+                id: "true", app: "null",
+                aliases: [
+                    "42", "yes", "0x1F", "&anchor", "*alias", "!tag", "Ben &Jerry", "Tom,&Jerry", "what?&x", "a:&b",
+                    "R&D",
+                ]),
             CommandEntry(
                 id: "control\r\n\t\u{0}\u{1B}", app: "tab\there",
                 aliases: ["del\u{7F}x", "nel\u{85}ls\u{2028}ps\u{2029}end", "bom\u{FEFF}z"]),

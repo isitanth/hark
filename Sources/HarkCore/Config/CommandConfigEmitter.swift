@@ -118,10 +118,12 @@ enum CommandConfigEmitter {
 
     /// A JSON string literal, which is also a valid YAML double-quoted scalar. Beyond what JSON requires, it escapes
     /// what YAML would not read back as written: DEL and the C1 controls, NEL and the Unicode line and paragraph
-    /// separators (all line breaks to YAML 1.1), the BOM, and the two noncharacters libyaml refuses.
+    /// separators (all line breaks to YAML 1.1), the BOM, the two noncharacters libyaml refuses, and a `&` that the
+    /// parser's anchor scan would take for an anchor (`Ben &Jerry`).
     static func quoted(_ text: String) -> String {
         var output = "\""
-        for scalar in text.unicodeScalars {
+        let scalars = Array(text.unicodeScalars)
+        for (index, scalar) in scalars.enumerated() {
             switch scalar {
             case "\"": output += "\\\""
             case "\\": output += "\\\\"
@@ -130,6 +132,10 @@ enum CommandConfigEmitter {
             case "\t": output += "\\t"
             case "\u{08}": output += "\\b"
             case "\u{0C}": output += "\\f"
+            case "&"
+            where CommandConfigParser.readsAsAnchor(
+                after: output.unicodeScalars.last, before: index + 1 < scalars.count ? scalars[index + 1] : nil):
+                output += "\\u0026"
             default:
                 switch scalar.value {
                 case 0x00...0x1F, 0x7F...0x9F, 0x2028, 0x2029, 0xFEFF, 0xFFFE, 0xFFFF:

@@ -1,11 +1,44 @@
 import Foundation
 import Yams
+import os
 
 /// Bytes to a composed YAML document, then to `CommandConfig`. Everything that is not the schema lives here: the size
-/// cap, the BOM, strict UTF-8, line endings, and the translation of libyaml's errors.
+/// cap, the BOM, strict UTF-8, line endings, the translation of libyaml's errors, and the stack the parse runs on.
 enum CommandConfigParser {
+    /// Yams composes a node per nesting level by recursion, and libyaml lets the text nest about 1,000 levels: 380
+    /// nested sequences quit the release build on a cooperative thread's 512 KiB, and 1,000 take about 1.4 MB. The
+    /// parse runs on a thread of its own with room to spare; only the pages it touches are used. No alias can make the
+    /// tree deeper than the text: anchors are refused before Yams reads anything (`firstAnchor`).
+    static let stackSize = 32 << 20
+
     static func parse(_ data: Data) throws(ConfigError) -> CommandConfig {
+        try onOwnStack { () throws(ConfigError) -> CommandConfig in try parseHere(data) }
+    }
+
+    /// Runs `body` on a thread with `stackSize` of stack, at the caller's quality of service, and waits for it. The
+    /// parse is short, and the thread is not one of the cooperative pool's, so the wait cannot hold up the work it
+    /// waits for. A semaphore lends no priority, hence the quality of service passed on by hand.
+    private static func onOwnStack<T: Sendable>(
+        _ body: @escaping @Sendable () throws(ConfigError) -> T
+    ) throws(ConfigError) -> T {
+        let outcome = OSAllocatedUnfairLock<Result<T, ConfigError>?>(initialState: nil)
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            let result = Result { () throws(ConfigError) -> T in try body() }
+            outcome.withLock { $0 = result }
+            done.signal()
+        }
+        thread.stackSize = stackSize
+        thread.qualityOfService = QualityOfService(rawValue: Int(qos_class_self().rawValue)) ?? .default
+        thread.start()
+        done.wait()
+        // The thread stores its result before it signals.
+        return try outcome.withLock { $0 }!.get()
+    }
+
+    private static func parseHere(_ data: Data) throws(ConfigError) -> CommandConfig {
         let text = try decode(data)
+        if let anchor = firstAnchor(in: text) { throw ConfigError(.anchorsNotSupported, at: anchor) }
         let parser: Parser
         let root: Node?
         do {
@@ -74,6 +107,56 @@ enum CommandConfigParser {
     /// The breaks libyaml counts as a new line once CR is gone: LF, NEL, and the Unicode line and paragraph separators.
     private static func isLineBreak(_ scalar: Unicode.Scalar) -> Bool {
         scalar == "\n" || scalar == "\u{85}" || scalar == "\u{2028}" || scalar == "\u{2029}"
+    }
+
+    /// Where the first anchor starts, found before Yams composes anything. Yams resolves an alias by copying its
+    /// anchored node, so links of nested aliases build a tree far deeper than the text, about 130,000 levels at the size
+    /// cap, whose release overflowed a 32 MiB stack; and a link that holds the previous one twice makes a key that Yams
+    /// hashes along every path, a time that doubles with each link. Without an anchor no alias resolves. The schema
+    /// refuses anchors anyway: the error now points at the `&`, where it pointed at the node's first property, the same
+    /// place unless a tag comes before the anchor.
+    ///
+    /// An anchor is a `&` where libyaml can start a token (`readsAsAnchor`). A `&` there inside a string, a plain value
+    /// or a comment is refused too, and is reported before any other problem of the file, earlier syntax errors
+    /// included: a rare hand-written file is refused that libyaml would read, but no anchor gets through. The emitter
+    /// escapes such a `&`, so what Settings writes reads back.
+    static func firstAnchor(in text: String) -> ConfigLocation? {
+        let scalars = Array(text.unicodeScalars)
+        var line = 1
+        var column = 1
+        for (index, scalar) in scalars.enumerated() {
+            if scalar == "&",
+                readsAsAnchor(
+                    after: index > 0 ? scalars[index - 1] : nil,
+                    before: index + 1 < scalars.count ? scalars[index + 1] : nil)
+            {
+                return ConfigLocation(line: line, column: column)
+            }
+            if isLineBreak(scalar) {
+                line += 1
+                column = 1
+            } else {
+                column += 1
+            }
+        }
+        return nil
+    }
+
+    /// Whether a `&` between these two characters starts an anchor for libyaml. It starts a token at the start of the
+    /// text, after a blank, a line break, a BOM (libyaml skips one at the start of any line) or one of `, [ ] { } : ?`,
+    /// and its name is ASCII letters and digits, `_` and `-`.
+    static func readsAsAnchor(after previous: Unicode.Scalar?, before next: Unicode.Scalar?) -> Bool {
+        guard let next, isAnchorCharacter(next) else { return false }
+        guard let previous else { return true }
+        return previous == " " || previous == "\t" || previous == "\u{FEFF}" || isLineBreak(previous)
+            || ",[]{}:?".unicodeScalars.contains(previous)
+    }
+
+    private static func isAnchorCharacter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x5F, 0x2D: true
+        default: false
+        }
     }
 
     private static func configError(from error: YamlError) -> ConfigError {

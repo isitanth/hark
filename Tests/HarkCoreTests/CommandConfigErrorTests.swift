@@ -73,6 +73,9 @@ enum ConfigErrorCases {
         .init("anchor on a key", ["version: 2", "&k defaults:", "  threshold: 0.5"], .anchorsNotSupported, 2, 1),
         .init("anchor on the root", ["&root", "version: 2"], .anchorsNotSupported, 1, 1),
         .init(
+            "anchor behind a BOM that starts its line", ["version: 2", "defaults:", "\u{FEFF}&d", "  threshold: 0.5"],
+            .anchorsNotSupported, 3, 2),
+        .init(
             "duplicate key", ["version: 2", "defaults:", "  threshold: 0.5", "  threshold: 0.6"],
             .duplicateKey("threshold", path: ""), 3, 3),
         .init(
@@ -354,8 +357,66 @@ enum ConfigErrorCases {
         #expect(error == ConfigError(.anchorsNotSupported, at: ConfigLocation(line: 3, column: 5)))
         #expect(elapsed < .seconds(1))
 
+        // The anchor is refused before the schema reads the unknown key `l0` in front of it.
         let classic = ContinuousClock().measure { error = parseError(Data(Self.laughs(asCommands: false).utf8)) }
-        #expect(error?.location == ConfigLocation(line: 2, column: 1))
+        #expect(error == ConfigError(.anchorsNotSupported, at: ConfigLocation(line: 2, column: 5)))
         #expect(classic < .seconds(1))
+    }
+
+    /// Sequences nested past what a cooperative thread's stack held (380 in release, 633 in debug), then past
+    /// libyaml's own limit: refused, never a crash at launch.
+    @Test(arguments: [1_000, 1_200])
+    func refusesDeepFlowNesting(_ depth: Int) {
+        let nested = String(repeating: "[", count: depth) + String(repeating: "]", count: depth)
+        #expect(parseError(Data("version: 2\nfillers: \(nested)\n".utf8)) != nil)
+    }
+
+    @Test func refusesDeepBlockNesting() {
+        let nested = String(repeating: "- ", count: 990) + "x"
+        #expect(parseError(Data("version: 2\nfillers:\n  \(nested)\n".utf8)) != nil)
+    }
+
+    /// A file built so that Yams, once it resolves aliases, nests or hashes without end.
+    struct AnchorShape: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let text: String
+        let firstAnchor: ConfigLocation
+
+        /// Links of nested sequences, each holding the one before it: about 130,000 levels at the size cap, whose
+        /// release overflowed a 32 MiB stack. Behind BOMs that start their lines, which libyaml skips, as well.
+        static func nested(behindBOMs: Bool) -> Self {
+            let link =
+                (behindBOMs ? ",\n\u{FEFF}&a " : ",&a ") + String(repeating: "[", count: 999) + "*a"
+                + String(repeating: "]", count: 999)
+            var text = behindBOMs ? "version: 2\nfillers: [\n\u{FEFF}&a []" : "version: 2\nfillers: [&a []"
+            while text.utf8.count + link.utf8.count + 2 <= CommandConfig.maximumFileSize {
+                text += link
+            }
+            return Self(
+                testDescription: behindBOMs ? "nested links behind BOMs" : "nested links", text: text + "]\n",
+                firstAnchor: behindBOMs ? ConfigLocation(line: 3, column: 2) : ConfigLocation(line: 2, column: 11))
+        }
+
+        /// Each link holds the one before it twice, and the last is a key: Yams hashes it along 2^24 paths.
+        static let doublingKey = Self(
+            testDescription: "a key that doubles with each link",
+            text: "version: 2\nfillers: [&a [x]" + String(repeating: ",&a [*a, *a]", count: 24) + "]\n*a : 1\n",
+            firstAnchor: ConfigLocation(line: 2, column: 11))
+    }
+
+    /// The first anchor is refused before Yams composes anything, where the schema would have refused it.
+    @Test(arguments: [AnchorShape.nested(behindBOMs: false), .nested(behindBOMs: true), .doublingKey])
+    func refusesAnAnchorBeforeComposingAnything(_ shape: AnchorShape) {
+        var error: ConfigError?
+        let elapsed = ContinuousClock().measure { error = parseError(Data(shape.text.utf8)) }
+        #expect(error == ConfigError(.anchorsNotSupported, at: shape.firstAnchor))
+        #expect(elapsed < .seconds(1))
+    }
+
+    /// A `&` that starts no anchor is text: inside a word, before a blank, right after a quote, or after another `&`.
+    @Test func readsAnAmpersandThatStartsNoAnchor() throws {
+        let text = "version: 2\nfillers:\n  en: [AT&T, R&D, 'x & y', \"&quoted\", a&&b]\n"
+        let config = try CommandConfig.parse(Data(text.utf8))
+        #expect(config.fillers["en"] == ["AT&T", "R&D", "x & y", "&quoted", "a&&b"])
     }
 }
