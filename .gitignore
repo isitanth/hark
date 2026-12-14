@@ -21,3 +21,7 @@ MEMORY.md
 .env.*
 *.secret
 secrets/
+
+# Editor leftovers never belong in the repo: a launch config and a vim swap are not Hark's.
+.vscode/
+*.swp

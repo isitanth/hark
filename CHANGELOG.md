@@ -5,6 +5,28 @@ Each release is also on the [Releases](https://github.com/isitanth/hark/releases
 
 ## [Unreleased]
 
+### Added
+
+- The Ask panel renders the model's markdown — bold, italics, headings, lists, tables and code — as the answer streams
+  and in review; the review shows the answer rendered, and its Edit control opens the raw text for tweaking, with Done
+  closing it again.
+
+### Changed
+
+- The ask prompts no longer ban markdown: what the panel renders is what the model wrote, and Insert and Copy place the
+  plain text.
+
+### Fixed
+
+- A commands.yaml nested hundreds of levels deep, or built from anchors and aliases, is refused like any other invalid
+  file instead of making Hark quit or hang at launch and at every reload. In a file edited by hand, a `&` right after a
+  space and before a word (`Ben &Jerry`) now reads as an anchor; Settings writes such text so that it reads back.
+- An exact answer whose formula adds hundreds of terms one by one is refused as an invalid plan instead of making Hark
+  quit in the middle of the ask, and the model is asked again to use a sum. Formulas of up to about 160 terms in a row
+  still work.
+- An exact percentage of a total the model wrote out term by term no longer freezes Hark: the check took twice as long
+  with each term, minutes from about 30 terms.
+
 ## [0.2.2] - 2026-11-06
 
 Several exact figures pasted into Numbers stay whole, one per row, and VoiceOver reads a single exact result once.
