@@ -135,7 +135,7 @@ public struct AskTurnRow: Sendable, Equatable, Identifiable {
         if !results.isEmpty {
             return results.map { ResultMark.circled($0.number) + " " + ($0.figure ?? "—") }.joined(separator: " · ")
         }
-        let lines = answer.split(whereSeparator: \.isNewline)
+        let lines = MarkdownPlain.strip(answer).split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         if restatement != nil, lines.count > 1, let last = lines.last, last.contains(where: \.isNumber),

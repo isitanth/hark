@@ -772,9 +772,12 @@ public struct PipelineReducer: Sendable {
             table: context.answerTable)
     }
 
-    /// What reaches the field or the clipboard: an ask's answer, or what was said.
+    /// What reaches the field or the clipboard: an ask's answer, or what was said. An ask's answer
+    /// goes plain: the panel rendered its markdown, the document receives the words. Dictation is the
+    /// user's own speech and never passes through the stripper.
     private func text(_ context: UtteranceContext, _ transcript: Transcript) -> String {
-        context.answer ?? transcript.raw
+        guard let answer = context.answer else { return transcript.raw }
+        return MarkdownPlain.strip(answer)
     }
 
     private func move(_ state: PipelineState, _ effects: [PipelineEffect] = []) -> Result<Transition, Rejection> {

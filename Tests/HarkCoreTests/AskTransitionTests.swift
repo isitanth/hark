@@ -266,6 +266,21 @@ let askPressSequences: [PressSequence] = [
         #expect(record.rawText == "Résume ce texte.")
     }
 
+    /// The panel rendered the answer's markdown; the field and the clipboard receive the words. The
+    /// edited answer is what was reviewed, markers included only in the review's own editor.
+    @Test func theFieldAndTheClipboardReceiveTheAnswerWithoutItsMarkdown() throws {
+        let marked = "- **Marché total :** 26,0 Md€"
+        let plain = "- Marché total : 26,0 Md€"
+        let reviewing = try reducer.reduce(F.generating, .generated(F.id, done, reply: marked)).get()
+        let copying = try reducer.reduce(reviewing.state, .askCopy(F.id, marked)).get()
+        #expect(copying.effects == [.copyToClipboard(F.id, plain, concealed: false)])
+
+        let replacing = try reducer.reduce(reviewing.state, .askReplace(F.id, marked)).get()
+        let field = SelectionCheck(verdict: .intact, focus: F.backInTextEdit, plan: .axInsert)
+        let inserting = try reducer.reduce(replacing.state, .selectionChecked(F.id, field)).get()
+        #expect(inserting.effects == [.insert(F.id, plain, .axInsert, F.backInTextEdit, clipboardFallback: true)])
+    }
+
     @Test func aRetryForgetsTheFailedCall() throws {
         let retried = try reducer.reduce(F.askFailed(.noAnswer, llmMs: 15_000), .askRetry(F.id)).get()
         #expect(retried.effects == [.generate(F.id, instruction: "Résume ce texte.", selection: F.selection)])

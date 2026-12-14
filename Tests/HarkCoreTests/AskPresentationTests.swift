@@ -160,6 +160,8 @@ private func snapshot(_ state: PipelineState) -> PipelineSnapshot {
 
     @Test(arguments: [
         ("", ""), ("\n  \nDeux\nTrois", "Deux"), ("  Un  ", "Un"), ("Total : 12 + 30\n42", "Total : 12 + 30"),
+        // The folded row quotes the answer, so the row shows the words the panel rendered, not its markers.
+        ("**Marché total :** 26,0 Md€\nla suite", "Marché total : 26,0 Md€"),
     ])
     func theFoldedRowShowsTheFirstLineWithWords(_ answer: String, _ expected: String) {
         #expect(
