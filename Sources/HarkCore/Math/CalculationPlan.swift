@@ -123,6 +123,9 @@ public enum PlanDefect: Error, Sendable, Equatable {
     case truncated
     /// The formula does not parse, holds a decimal comma, or passes the limits.
     case syntax
+    /// The formula's tree is taller than `FormulaLimits.height`, a long chain of `+ - * /`: the log says `syntax`, the
+    /// retry asks for SUM.
+    case tooLong
     case unknownFunction
     case unknownCell
     /// A `RES` reference (M14) that names no result the conversation keeps, or a failed one.
@@ -147,7 +150,7 @@ public enum PlanDefect: Error, Sendable, Equatable {
         switch self {
         case .json: "json"
         case .truncated: "truncated"
-        case .syntax: "syntax"
+        case .syntax, .tooLong: "syntax"
         case .unknownFunction: "unknown_function"
         case .unknownCell: "unknown_cell"
         case .unknownResult: "unknown_result"
@@ -161,8 +164,8 @@ public enum PlanDefect: Error, Sendable, Equatable {
     /// One automatic retry, with the defect named (decision 18). Not for an empty formula or a cut reply.
     public var isRetryable: Bool {
         switch self {
-        case .json, .syntax, .unknownFunction, .unknownCell, .unknownResult, .unspokenConstant, .unit, .declaredUnit,
-            .percentScale, .degenerate:
+        case .json, .syntax, .tooLong, .unknownFunction, .unknownCell, .unknownResult, .unspokenConstant, .unit,
+            .declaredUnit, .percentScale, .degenerate:
             true
         case .truncated, .noFormula: false
         }
@@ -173,6 +176,7 @@ public enum PlanDefect: Error, Sendable, Equatable {
         switch self {
         case .json: "reply with one JSON object with understood, formula, unit and unit_label only"
         case .syntax: "write decimals with a point and use only the listed functions"
+        case .tooLong: "the formula is too long: write a long sum as SUM(...), not as one chain of terms"
         case .unknownFunction: "use only SUM, AVG, MIN, MAX, COUNT, ROUND, ABS, ARGMIN, ARGMAX"
         case .unknownCell: "refer only to IDs from the item list"
         case .unknownResult: "refer only to result IDs from the results list"

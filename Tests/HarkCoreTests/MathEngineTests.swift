@@ -505,3 +505,48 @@ extension Result {
 }
 
 private func dec(_ text: String) -> Decimal { Decimal(string: text) ?? .nan }
+
+/// Runs `body` on a thread with a 16 MiB stack.
+private func onLargeStack<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { continuation in
+        let thread = Thread { continuation.resume(returning: body()) }
+        thread.stackSize = 16 << 20
+        thread.start()
+    }
+}
+
+@Suite struct FormulaHeightTests {
+    /// 500 terms quit the app in the evaluator, the release build from 415: the plan is refused before anything runs.
+    @Test(arguments: ["+", "*"])
+    func aChainPastTheHeightLimitIsAnInvalidPlan(_ symbol: String) {
+        let formula = Array(repeating: "C1", count: 500).joined(separator: symbol)
+        #expect(failure(formula, ["10"]) == .plan(.tooLong))
+    }
+
+    @Test func aTooLongPlanIsLoggedAsSyntaxAndRetriedWithSUM() {
+        #expect(PlanDefect.tooLong.code == "syntax")
+        #expect(PlanDefect.tooLong.isRetryable)
+        #expect(PlanDefect.tooLong.correction.contains("SUM(...)"))
+    }
+
+    /// The tallest formulas the limit lets through still compute. A debug build spends about 11 KB a level evaluating
+    /// (a test thread's 512 KiB overflows from about 44 levels), so they run on a thread with room to spare.
+    @Test func theTallestFormulasStillCompute() async {
+        let chain = Array(repeating: "C1", count: 160).joined(separator: " + ")
+        let signs = String(repeating: "-", count: 128) + "C1" + String(repeating: " + C1", count: 31)
+        let values = await onLargeStack { (value(chain, ["10"]), value(signs, ["10"])) }
+        #expect(values.0 == 1600)
+        #expect(values.1 == 320)
+    }
+
+    /// A share over a sum written term by term: reading each sum's left side twice doubled the percent check per term,
+    /// about 6 s at 26 terms in a release build, inside the pipeline's actor.
+    @Test func aShareOverALongSumIsCheckedWithoutDoublingPerTerm() {
+        let texts = ["13"] + Array(repeating: "1", count: 26)
+        let sum = (2...27).map { "C\($0)" }.joined(separator: " + ")
+        var share: Decimal?
+        let elapsed = ContinuousClock().measure { share = value("C1 / (\(sum)) * 100", texts, unit: "percent") }
+        #expect(share == 50)
+        #expect(elapsed < .seconds(1))
+    }
+}

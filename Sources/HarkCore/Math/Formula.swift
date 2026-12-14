@@ -44,10 +44,10 @@ public indirect enum Formula: Sendable, Equatable {
         }
         if cellCount > FormulaLimits.cells { return .failure(.syntax) }
         var parser = FormulaParser(tokens: tokens)
-        guard let formula = parser.expression(depth: 0), parser.atEnd, !parser.failed else {
-            return .failure(.syntax)
+        guard let parsed = parser.expression(depth: 0), parser.atEnd, !parser.failed else {
+            return .failure(parser.tooTall ? .tooLong : .syntax)
         }
-        return .success((formula, parser.literals))
+        return .success((parsed.formula, parser.literals))
     }
 
     /// A digit, a comma and a digit with no space: a decimal comma, which would silently split an argument. A number
@@ -150,6 +150,13 @@ enum FormulaLimits {
     static let characters = 4000
     static let cells = 500
     static let depth = 32
+    /// The most nodes on any path from the root to a leaf. A chain of `+ - * /` adds a level per operator, and the
+    /// evaluator and every walk recurse along that path on a cooperative thread's 512 KiB: about 1.1 KB a level in
+    /// the release build, where a chain of 415 terms quit the app, and 160 levels use about 246 KB. A debug build
+    /// spends about 11 KB a level: the evaluator alone overflows from about 44 levels, a plan through the reducer from
+    /// about 36. Only the tests run debug code (check.sh builds a debug app but never runs it), and the one that
+    /// evaluates formulas at this limit runs them on a thread with a larger stack.
+    static let height = 160
 }
 
 enum FormulaToken: Equatable {
@@ -248,11 +255,16 @@ enum FormulaToken: Equatable {
 }
 
 /// Recursive descent over the tokens: `*` `/` over `+` `-`, left to right; unary minus tighter than `*`; postfix `%`
-/// tighter than unary minus.
+/// tighter than unary minus. Every subtree comes with its height, held to `FormulaLimits.height` as the tree grows.
 struct FormulaParser {
+    /// A subtree and the number of nodes on its longest path to a leaf.
+    typealias Parsed = (formula: Formula, height: Int)
+
     let tokens: [FormulaToken]
     var position = 0
     var failed = false
+    /// A node was refused for its height: the plan is `tooLong`, not `syntax`.
+    var tooTall = false
     var literals: [String] = []
 
     init(tokens: [FormulaToken]) {
@@ -269,55 +281,66 @@ struct FormulaParser {
         return true
     }
 
-    mutating func expression(depth: Int) -> Formula? {
+    mutating func expression(depth: Int) -> Parsed? {
         guard depth <= FormulaLimits.depth, var value = term(depth: depth) else { return nil }
         while true {
+            let operation: BinaryOperator
             if take("+") {
-                guard let right = term(depth: depth) else { return nil }
-                value = .binary(.add, value, right)
+                operation = .add
             } else if take("-") {
-                guard let right = term(depth: depth) else { return nil }
-                value = .binary(.subtract, value, right)
+                operation = .subtract
             } else {
                 return value
             }
+            guard let right = term(depth: depth), let joined = binary(operation, value, right) else {
+                return nil
+            }
+            value = joined
         }
     }
 
-    mutating func term(depth: Int) -> Formula? {
+    mutating func term(depth: Int) -> Parsed? {
         guard var value = unary(depth: depth) else { return nil }
         while true {
+            let operation: BinaryOperator
             if take("*") {
-                guard let right = unary(depth: depth) else { return nil }
-                value = .binary(.multiply, value, right)
+                operation = .multiply
             } else if take("/") {
-                guard let right = unary(depth: depth) else { return nil }
-                value = .binary(.divide, value, right)
+                operation = .divide
             } else {
                 return value
             }
+            guard let right = unary(depth: depth), let joined = binary(operation, value, right) else {
+                return nil
+            }
+            value = joined
         }
     }
 
-    mutating func unary(depth: Int) -> Formula? {
-        if take("-") { return unary(depth: depth + 1).map { .negate($0) } }
+    /// The sign limit holds before each sign, so a run of signs never recurses past it.
+    mutating func unary(depth: Int) -> Parsed? {
+        guard depth <= FormulaLimits.depth * 4 else { return nil }
+        if take("-") {
+            guard let inner = unary(depth: depth + 1) else { return nil }
+            return node(.negate(inner.formula), over: [inner])
+        }
         if take("+") { return unary(depth: depth + 1) }
-        guard depth <= FormulaLimits.depth * 4, let value = primary(depth: depth) else { return nil }
-        return take("%") ? .rate(value) : value
+        guard let value = primary(depth: depth) else { return nil }
+        return take("%") ? node(.rate(value.formula), over: [value]) : value
     }
 
-    mutating func primary(depth: Int) -> Formula? {
+    mutating func primary(depth: Int) -> Parsed? {
         switch peek {
         case .number(let text):
             position += 1
             literals.append(text)
-            return literal(text).map { .constant($0) }
+            return literal(text).map { Self.leaf(.constant($0)) }
         case .cell(let id):
             position += 1
-            return .cell(id)
+            return Self.leaf(.cell(id))
         case .result(let number):
             position += 1
-            return .result(number)
+            return Self.leaf(.result(number))
         case .name(let name):
             position += 1
             guard take("(") else { return nil }
@@ -331,20 +354,22 @@ struct FormulaParser {
         }
     }
 
-    mutating func call(_ name: String, depth: Int) -> Formula? {
+    mutating func call(_ name: String, depth: Int) -> Parsed? {
         if let pick = Pick(rawValue: name) {
             var arms: [PickArm] = []
+            var values: [Parsed] = []
             repeat {
                 guard let value = expression(depth: depth + 1), take("@"), case .cell(let label) = peek else {
                     return nil
                 }
                 position += 1
-                arms.append(PickArm(value: value, label: label))
+                arms.append(PickArm(value: value.formula, label: label))
+                values.append(value)
             } while take(",")
             guard take(")"), arms.count >= 2 else { return nil }
-            return .pick(pick, arms)
+            return node(.pick(pick, arms), over: values)
         }
-        var arguments: [Formula] = []
+        var arguments: [Parsed] = []
         var lastLiteral: String?
         repeat {
             let before = literals.count
@@ -353,28 +378,48 @@ struct FormulaParser {
             arguments.append(argument)
         } while take(",")
         guard take(")") else { return nil }
+        let formulas = arguments.map(\.formula)
         switch name {
         case "COUNT":
-            let ids = arguments.compactMap { argument -> CellID? in
+            let ids = formulas.compactMap { argument -> CellID? in
                 if case .cell(let id) = argument { return id }
                 return nil
             }
-            return ids.count == arguments.count ? .count(ids) : nil
+            return ids.count == formulas.count ? Self.leaf(.count(ids)) : nil
         case "ABS":
-            return arguments.count == 1 ? .call(.abs, arguments) : nil
+            return arguments.count == 1 ? node(.call(.abs, formulas), over: arguments) : nil
         case "ROUND":
             guard arguments.count <= 2, let value = arguments.first else { return nil }
-            guard arguments.count == 2 else { return .round(value, digits: 0) }
-            guard case .constant = arguments[1], let text = lastLiteral, text.count == 1,
+            guard arguments.count == 2 else { return node(.round(value.formula, digits: 0), over: [value]) }
+            guard case .constant = formulas[1], let text = lastLiteral, text.count == 1,
                 let digits = text.first?.wholeNumberValue, digits <= 6
             else { return nil }
             literals.removeLast()
-            return .round(value, digits: digits)
+            return node(.round(value.formula, digits: digits), over: [value])
         case "AVG", "AVERAGE":
-            return .call(.avg, arguments)
+            return node(.call(.avg, formulas), over: arguments)
         default:
-            return FormulaFunction(rawValue: name).map { .call($0, arguments) }
+            guard let function = FormulaFunction(rawValue: name) else { return nil }
+            return node(.call(function, formulas), over: arguments)
         }
+    }
+
+    static func leaf(_ formula: Formula) -> Parsed {
+        (formula: formula, height: 1)
+    }
+
+    /// `formula` over `children`, or nil once its height would pass `FormulaLimits.height`.
+    mutating func node(_ formula: Formula, over children: [Parsed]) -> Parsed? {
+        let height = (children.map(\.height).max() ?? 0) + 1
+        guard height <= FormulaLimits.height else {
+            tooTall = true
+            return nil
+        }
+        return (formula: formula, height: height)
+    }
+
+    mutating func binary(_ operation: BinaryOperator, _ left: Parsed, _ right: Parsed) -> Parsed? {
+        node(.binary(operation, left.formula, right.formula), over: [left, right])
     }
 
     func literal(_ text: String) -> Decimal? {

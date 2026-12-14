@@ -92,6 +92,37 @@ private func defect(_ text: String) -> PlanDefect? {
         #expect(defect(nested(33)) == .syntax)
     }
 
+    /// A chain of `+ - * /` adds a level per operator, so a long one is refused before anything walks it: 415 terms
+    /// quit the release build in the evaluator, and far fewer a debug one.
+    @Test(arguments: ["+", "-", "*", "/"])
+    func theHeightLimitIsOneHundredSixty(_ symbol: String) {
+        let chain = { (terms: Int) in "C1" + String(repeating: symbol + "C1", count: terms - 1) }
+        #expect(parse(chain(160)) != nil)
+        #expect(defect(chain(161)) == .tooLong)
+        #expect(defect("1" + String(repeating: symbol + "1", count: 999)) == .tooLong)
+    }
+
+    /// A function, a minus, a % or a pick around a chain is one more level.
+    @Test(
+        arguments: [
+            ("ROUND(", ", 2)"), ("ROUND(", ")"), ("ABS(", ")"), ("SUM(", ")"), ("AVG(", ")"), ("MAX(", ", C2)"),
+            ("-(", ")"), ("(", ")%"), ("ARGMAX(", " @ C2, C3 @ C4)"),
+        ] as [(String, String)])
+    func aWrapperIsOneMoreLevel(_ open: String, _ close: String) {
+        let chain = { (terms: Int) in "C1" + String(repeating: "+C1", count: terms - 1) }
+        #expect(parse(open + chain(159) + close) != nil)
+        #expect(defect(open + chain(160) + close) == .tooLong)
+    }
+
+    /// The sign limit holds before each sign, so a long run is refused without recursing through it: 3,999 signs
+    /// overflowed a debug build's stack.
+    @Test(arguments: ["-", "+", "\u{2212}"])
+    func aRunOfSignsStopsAtTheSignLimit(_ sign: String) {
+        #expect(parse(String(repeating: sign, count: 128) + "C1") != nil)
+        #expect(defect(String(repeating: sign, count: 129) + "C1") == .syntax)
+        #expect(defect(String(repeating: sign, count: 3_999) + "1") == .syntax)
+    }
+
     @Test func cellsListEveryReferenceInOrderWithRepeatsAndLabels() throws {
         let formula = try #require(parse("SUM(C3, C1) - C3 + ARGMIN(C4 @ C5, C6 @ C7) + COUNT(C8)"))
         #expect(formula.cells.map(\.index) == [3, 1, 3, 4, 5, 6, 7, 8])
@@ -147,9 +178,9 @@ private func defect(_ text: String) -> PlanDefect? {
     }
 
     @Test func referencesCountAgainstTheLimitWithCells() {
-        let cells = (1...499).map { "C\($0)" }.joined(separator: " + ")
-        #expect(parse(cells + " + RES1") != nil)
-        #expect(defect(cells + " + RES1 + RES2") == .syntax)
+        let cells = (1...499).map { "C\($0)" }.joined(separator: ", ")
+        #expect(parse("SUM(\(cells), RES1)") != nil)
+        #expect(defect("SUM(\(cells), RES1, RES2)") == .syntax)
     }
 
     @Test func aReferenceIsNoCellAndNoConstant() throws {

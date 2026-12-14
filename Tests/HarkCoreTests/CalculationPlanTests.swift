@@ -71,7 +71,8 @@ private func decode(_ reply: String, finish: String? = "stop") -> Result<Calcula
     }
 
     static let defects: [PlanDefect] = [
-        .json, .truncated, .syntax, .unknownFunction, .unknownCell, .unspokenConstant("2418.62"), .noFormula,
+        .json, .truncated, .syntax, .tooLong, .unknownFunction, .unknownCell, .unknownResult,
+        .unspokenConstant("2418.62"), .noFormula,
         .unit("M:EUR and P cannot be added or compared"),
         .declaredUnit("the result is an amount in CHF, which is not in the unit list: write none"), .percentScale,
         .degenerate,

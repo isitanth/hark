@@ -167,13 +167,20 @@ extension Formula {
     /// (`100 + 100` is 200, no hundred) or any other number holds none.
     var hundreds: Int {
         switch stripped {
-        case .constant(let value): value == 100 ? 1 : 0
-        case .binary(.multiply, let left, let right): left.hundreds + right.hundreds
-        case .binary(.divide, let numerator, let denominator): numerator.hundreds - denominator.hundreds
-        case .binary(_, let left, let right)
-        where !left.cells.isEmpty && !right.cells.isEmpty && left.hundreds == right.hundreds:
-            left.hundreds
-        default: 0
+        case .constant(let value):
+            return value == 100 ? 1 : 0
+        case .binary(.multiply, let left, let right):
+            return left.hundreds + right.hundreds
+        case .binary(.divide, let numerator, let denominator):
+            return numerator.hundreds - denominator.hundreds
+        case .binary(_, let left, let right):
+            // Each side once: a chain of + and − nests to the left, and reading that side twice doubled the work per
+            // term, about 3 s at 25 terms and a day at 40, inside the pipeline's actor.
+            guard !left.cells.isEmpty, !right.cells.isEmpty else { return 0 }
+            let shared = left.hundreds
+            return shared == right.hundreds ? shared : 0
+        default:
+            return 0
         }
     }
 
