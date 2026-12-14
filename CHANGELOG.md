@@ -5,6 +5,8 @@ Each release is also on the [Releases](https://github.com/isitanth/hark/releases
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-14
+
 ### Added
 
 - The Ask panel renders the model's markdown — bold, italics, headings, lists, tables and code — as the answer streams
