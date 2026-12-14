@@ -5,6 +5,8 @@ Each release is also on the [Releases](https://github.com/isitanth/hark/releases
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-14
+
 ### Added
 
 - The Ask panel's rendered answer can be selected with the mouse: a drag over it selects the answer's text and copies
