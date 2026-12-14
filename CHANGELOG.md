@@ -5,6 +5,12 @@ Each release is also on the [Releases](https://github.com/isitanth/hark/releases
 
 ## [Unreleased]
 
+### Added
+
+- The Ask panel's rendered answer can be selected with the mouse: a drag over it selects the answer's text and copies
+  it, and a click opens the editor to write in it, the same editor the Edit control opens, with Done rendering the
+  answer again.
+
 ## [0.2.3] - 2026-12-14
 
 ### Added

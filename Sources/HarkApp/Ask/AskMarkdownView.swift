@@ -13,6 +13,11 @@ struct AskMarkdownView: View {
 
     var body: some View {
         MarkdownBlockList(blocks: MarkdownBlocks.parse(text), spacing: 8)
+            // The person's request of 2026-12-14: the answer's text is selectable by mouse. One
+            // modifier for the whole block list so every block's Text — heading, paragraph, list
+            // item, table cell, quote, code fence — selects; the hidden height-measure copy
+            // renders through this same view and selection changes no layout.
+            .textSelection(.enabled)
     }
 }
 

@@ -490,6 +490,11 @@ struct AskView: View {
                     ScrollView {
                         answerBody(text, height: height)
                     }
+                    // The person's request of 2026-12-14: a click on the rendered answer opens the
+                    // editor, as the Modifier toggle does, so the answer can be written in place. A
+                    // drag stays a selection — `.textSelection` owns the drag, this owns the click —
+                    // and streaming never reaches here, so a click can only open the review's editor.
+                    .onTapGesture { editingAnswer = true }
                 } else {
                     ScrollView {
                         answerBody(text, height: height)
