@@ -6325,6 +6325,23 @@
         }
       }
     },
+    "ask.button.edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modifier"
+          }
+        }
+      }
+    },
     "ask.button.copy": {
       "extractionState": "manual",
       "localizations": {

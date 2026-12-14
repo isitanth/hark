@@ -129,9 +129,12 @@ struct AskRestatement: View {
     let text: String
 
     var body: some View {
-        Label {
+        // A summary, not the answer: the strip removes the model's markdown, so the chip and its help never show
+        // markers the panel renders in the answer.
+        let plain = MarkdownPlain.strip(text)
+        return Label {
             // In the primary colour, after "Understood:": the model's reading of the request, the line to check.
-            Text(L("ask.intent \(text)"))
+            Text(L("ask.intent \(plain)"))
                 .foregroundStyle(.primary)
                 .lineLimit(3)
                 .textSelection(.enabled)
@@ -141,6 +144,6 @@ struct AskRestatement: View {
                 .foregroundStyle(.secondary)
         }
         .font(.callout)
-        .help(text)
+        .help(plain)
     }
 }

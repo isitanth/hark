@@ -72,7 +72,9 @@ struct AskTranscript: View {
                     if let restatement = turn.restatement {
                         AskRestatement(text: restatement)
                     }
-                    Text(verbatim: turn.answer)
+                    // The answer as words, not the panel's rendering: the strip removes the markdown, as the
+                    // folded row's does in HarkCore.
+                    Text(verbatim: MarkdownPlain.strip(turn.answer))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)

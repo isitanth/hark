@@ -13,6 +13,8 @@ struct AskView: View {
     @State private var namesServer = false
     /// The frame has been read for `slowReadAfter`: the line says a first read can take up to a minute.
     @State private var readsSlowly = false
+    /// The review's raw editor is open; the rendered answer is read-only by default.
+    @State private var editingAnswer = false
     @State private var answerHeight: CGFloat = 0
     /// What the earlier turns of a conversation take of the 60%.
     @State private var transcriptHeight: CGFloat = 0
@@ -94,9 +96,14 @@ struct AskView: View {
                 return
             }
         }
-        .onChange(of: model.state) { _, state in
-            // An exact answer is read-only: no editor takes the focus.
-            editing = state == .reviewing && model.exact == nil
+        .onChange(of: model.state) { _, _ in
+            // Every review opens on the rendered answer, read-only: the raw editor sits behind the toggle, and
+            // an exact answer — read-only, no editor — never reaches it.
+            editingAnswer = false
+        }
+        .onChange(of: editingAnswer) { _, isEditing in
+            // The editor takes the focus only once the toggle has opened it.
+            editing = isEditing
         }
     }
 
@@ -465,55 +472,91 @@ struct AskView: View {
     }
 
     /// The answer, as tall as its text up to 60% of the screen, then scrolling. Read-only while it streams, pinned to
-    /// its last line; editable once complete.
+    /// its last line; in review it renders read-only by default, and the toggle opens the raw markdown in the editor.
     private func answer(editable: Bool) -> some View {
         let text = editable ? model.answer : model.streamed
         let height = min(max(answerHeight, 44), answerCap)
-        return Group {
+        return VStack(alignment: .trailing, spacing: 4) {
             if editable {
-                TextEditor(text: $model.answer)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .focused($editing)
-            } else {
-                ScrollView {
+                editToggle
+            }
+            Group {
+                if editable && editingAnswer {
+                    TextEditor(text: $model.answer)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                        .focused($editing)
+                } else if editable {
+                    ScrollView {
+                        answerBody(text, height: height)
+                    }
+                } else {
+                    ScrollView {
+                        answerBody(text, height: height)
+                    }
                     // As tall as the box while it fits, its text at the top: the bottom anchor put a short answer at
                     // the box's bottom, under the 44 pt floor. It follows the stream once the answer scrolls.
-                    Text(verbatim: text)
-                        .font(.body)
-                        .padding(.horizontal, 5)
-                        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+                    .defaultScrollAnchor(.bottom)
                 }
-                .defaultScrollAnchor(.bottom)
+            }
+            .askScrollEdge()
+            // No scroller while the answer fits: on macOS 26 a legacy one that has nothing to scroll still draws its knob.
+            .scrollIndicators(answerHeight > answerCap ? .automatic : .never)
+            .frame(height: height)
+            .background(alignment: .topLeading) {
+                // A hidden copy of the answer measures the height, through the same renderer the box shows, so the
+                // panel never jumps between what streams and what review renders. In review it still wraps a scroller's
+                // width early, as the raw editor behind the toggle does once it scrolls; while it fits, the column is
+                // wider and the measure can only be high. While it streams, the answer alone at the width it shows at:
+                // the caret's line showed blank above the streaming text, which then sat a line below the editor's at
+                // the switch to review and cross-faded into it twice (measured 2026-10-24: first line 25 pt under the
+                // box's top streaming, 9 pt in review; 9 pt in both now).
+                AskMarkdownView(text: editable ? text + "\n" : text)
+                    .font(.body)
+                    .padding(.leading, 5)
+                    .padding(.trailing, editable ? 5 + Self.scrollerWidth : 5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .hidden()
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: AnswerHeightKey.self, value: proxy.size.height)
+                        })
+            }
+            .onPreferenceChange(AnswerHeightKey.self) { height in
+                answerHeight = height
+            }
+            .padding(6)
+            .askFill(.background.opacity(reduceTransparency ? 1 : 0.6), minimum: AskGlass.innerRadius)
+        }
+    }
+
+    /// The rendered answer at the width the box shows it: both visible branches read the same view.
+    private func answerBody(_ text: String, height: CGFloat) -> some View {
+        AskMarkdownView(text: text)
+            .font(.body)
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+    }
+
+    /// The review's edit control: the rendered answer is read-only, the pencil opens the raw markdown in the editor
+    /// for tweaking, and Done renders it again. The editor edits `model.answer`, the raw source of truth.
+    private var editToggle: some View {
+        Button(action: toggleEditing) {
+            Label {
+                Text(editingAnswer ? L("ask.button.done") : L("ask.button.edit"))
+            } icon: {
+                Image(systemName: editingAnswer ? "checkmark" : "pencil")
             }
         }
-        .askScrollEdge()
-        // No scroller while the answer fits: on macOS 26 a legacy one that has nothing to scroll still draws its knob.
-        .scrollIndicators(answerHeight > answerCap ? .automatic : .never)
-        .frame(height: height)
-        .background(alignment: .topLeading) {
-            // A hidden copy of the text measures the height. In review, the line after it leaves room for the caret,
-            // and it wraps a scroller's width early, as the editor does once it scrolls; while it fits, the column is
-            // wider and the measure can only be high. While it streams, the text alone at the width it shows at: the
-            // caret's line showed blank above the streaming text, which then sat a line below the editor's at the
-            // switch to review and cross-faded into it twice (measured 2026-10-24: first line 25 pt under the box's
-            // top streaming, 9 pt in review; 9 pt in both now).
-            Text(verbatim: editable ? text + "\n" : text)
-                .font(.body)
-                .padding(.leading, 5)
-                .padding(.trailing, editable ? 5 + Self.scrollerWidth : 5)
-                .fixedSize(horizontal: false, vertical: true)
-                .hidden()
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: AnswerHeightKey.self, value: proxy.size.height)
-                    })
-        }
-        .onPreferenceChange(AnswerHeightKey.self) { height in
-            answerHeight = height
-        }
-        .padding(6)
-        .askFill(.background.opacity(reduceTransparency ? 1 : 0.6), minimum: AskGlass.innerRadius)
+        .buttonStyle(.plain)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        // Outside the footer, so its own: not key, a glass label fell to 92,92,92 beside the footer's white.
+        .askAppearsActive()
+    }
+
+    private func toggleEditing() {
+        editingAnswer.toggle()
     }
 
     /// The 60% less what the earlier turns take, never under `minimumAnswerCap`.
